@@ -786,27 +786,67 @@ Deno.serve(async (req) => {
         "tempo-esgotado": { fill: "FFFFEB9C", font: "FF9C6500" },
         "nao-chegou": { fill: "FFF2F2F2", font: "FF808080" },
       };
+      const LETRAS = ["A", "B", "C", "D"];
+      const preencher = (cel: any, cor: { fill: string; font: string }) => {
+        cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: cor.fill } };
+        cel.font = { color: { argb: cor.font } };
+      };
+      const cabecalhoEstilo = (linha: any) => {
+        linha.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        linha.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+        linha.eachCell((cel: any) => { cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF002464" } }; });
+      };
       const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet((rodada.nome ?? "Resultado").slice(0, 31));
-      const cabecalho = ["Nome", "Cargo", "Loja", "Pontos", "Acertos", "Erros",
-        ...perguntas.map((_: any, i: number) => `P${i + 1}`)];
-      ws.addRow(cabecalho);
-      ws.getRow(1).font = { bold: true };
-      ws.getRow(1).eachCell((cel: any) => { cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE0E0E0" } }; });
-      ws.views = [{ state: "frozen", ySplit: 1 }];
 
+      // ---- Aba 1: as perguntas e as alternativas, com a correta em verde ----------
+      const wsP = wb.addWorksheet("Perguntas");
+      wsP.addRow(["Nº", "Pergunta", "A", "B", "C", "D", "Correta", "Tempo (s)"]);
+      cabecalhoEstilo(wsP.getRow(1));
+      perguntas.forEach((q: any, i: number) => {
+        const linha = wsP.addRow([i + 1, q.texto, q.opcoes[0] ?? "", q.opcoes[1] ?? "", q.opcoes[2] ?? "", q.opcoes[3] ?? "",
+          LETRAS[q.correta] ?? "", q.segundos ?? ""]);
+        linha.alignment = { vertical: "top", wrapText: true };
+        linha.getCell(1).alignment = { vertical: "top", horizontal: "center" };
+        linha.getCell(7).alignment = { vertical: "top", horizontal: "center" };
+        linha.getCell(8).alignment = { vertical: "top", horizontal: "center" };
+        preencher(linha.getCell(3 + q.correta), CORES_CELULA.correta);
+        linha.getCell(3 + q.correta).font = { bold: true, color: { argb: CORES_CELULA.correta.font } };
+      });
+      wsP.views = [{ state: "frozen", ySplit: 1, xSplit: 2 }];
+      [6, 60, 34, 34, 34, 34, 9, 10].forEach((w, i) => { wsP.getColumn(i + 1).width = w; });
+
+      // ---- Aba 2: os jogadores. Nome na A, uma coluna por pergunta (na ordem da aba 1),
+      // depois o total de acertos e a pontuação total. Verde = acertou, vermelho = errou
+      // (mostra a alternativa marcada), amarelo = o tempo esgotou, cinza = não chegou. ----
+      const wsJ = wb.addWorksheet("Jogadores");
+      wsJ.addRow(["Nome", ...perguntas.map((_: any, i: number) => `P${i + 1}`), "Total de acertos", "Pontuação total"]);
+      cabecalhoEstilo(wsJ.getRow(1));
+      wsJ.views = [{ state: "frozen", ySplit: 1, xSplit: 1 }];
       for (const j of jogadores) {
+        // respostaDoJogador devolve na ordem em que ELE jogou; reordena pela ordem da aba 1.
+        const ordemJ = j.ordem_perguntas?.length === perguntas.length ? j.ordem_perguntas : perguntas.map((_: any, i: number) => i);
         const respostas = respostaDoJogador(j, perguntas, respPorJogador);
-        const linha = ws.addRow([j.nome, j.cargo, j.loja ?? "", j.pontos, j.acertos, j.erros,
-          ...respostas.map((r) => r.estado === "tempo-esgotado" ? "(tempo esgotado)" : r.texto)]);
-        respostas.forEach((r, i) => {
-          const cor = CORES_CELULA[r.estado];
-          const cel = linha.getCell(7 + i);
-          cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: cor.fill } };
-          cel.font = { color: { argb: cor.font } };
+        const porPergunta: any[] = new Array(perguntas.length).fill(null);
+        ordemJ.forEach((pIdx: number, i: number) => { porPergunta[pIdx] = { ...respostas[i], opcao: respPorJogador.get(j.id)?.get(i)?.opcao }; });
+        const acertos = porPergunta.filter((r) => r?.estado === "correta").length;
+        const linha = wsJ.addRow([j.nome,
+          ...porPergunta.map((r) => !r || r.estado === "nao-chegou" ? "" : r.estado === "tempo-esgotado" ? "(tempo esgotado)" : `${LETRAS[r.opcao] ?? ""}) ${r.texto}`),
+          acertos, j.pontos]);
+        linha.alignment = { vertical: "top", wrapText: true };
+        porPergunta.forEach((r, i) => {
+          const cel = linha.getCell(2 + i);
+          const cor = CORES_CELULA[r?.estado ?? "nao-chegou"];
+          preencher(cel, cor);
         });
+        linha.getCell(2 + perguntas.length).alignment = { vertical: "top", horizontal: "center" };
+        linha.getCell(3 + perguntas.length).alignment = { vertical: "top", horizontal: "center" };
+        linha.getCell(1).font = { bold: true };
       }
-      ws.columns.forEach((col: any, i: number) => { col.width = i === 0 ? 22 : i < 3 ? 16 : i < 6 ? 9 : 22; });
+      wsJ.getColumn(1).width = 26;
+      perguntas.forEach((_: any, i: number) => { wsJ.getColumn(2 + i).width = 30; });
+      wsJ.getColumn(2 + perguntas.length).width = 12;
+      wsJ.getColumn(3 + perguntas.length).width = 14;
+      wb.views = [{ x: 0, y: 0, width: 10000, height: 20000, firstSheet: 0, activeTab: 0, visibility: "visible" }];
 
       const buffer = await wb.xlsx.writeBuffer();
       return new Response(buffer, {

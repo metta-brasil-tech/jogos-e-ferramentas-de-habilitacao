@@ -37,11 +37,29 @@ async function emitirRanking(rodadaId: string) {
 }
 
 // Manda o ranking ao vivo SEM segurar a resposta do jogador: o broadcast roda em segundo plano.
+const ultimoEnvio = new Map<string, number>();
+const envioAgendado = new Set<string>();
+const segurar = (p: Promise<unknown>) => { const er = (globalThis as any).EdgeRuntime; if (er?.waitUntil) er.waitUntil(p); };
 function emitirEmSegundoPlano(rodadaId: string) {
-  const p = emitirRanking(rodadaId).catch(() => {});
-  const er = (globalThis as any).EdgeRuntime;
-  if (er?.waitUntil) er.waitUntil(p);
+  const intervalo = 1500, agora = Date.now(), ultimo = ultimoEnvio.get(rodadaId) ?? 0;
+  if (agora - ultimo >= intervalo) {
+    ultimoEnvio.set(rodadaId, agora);
+    segurar(emitirRanking(rodadaId).catch(() => {}));
+  } else if (!envioAgendado.has(rodadaId)) {
+    // Um único envio de fechamento, para o último placar nunca ficar para trás.
+    envioAgendado.add(rodadaId);
+    segurar(new Promise((r) => setTimeout(r, intervalo - (agora - ultimo))).then(() => {
+      envioAgendado.delete(rodadaId);
+      ultimoEnvio.set(rodadaId, Date.now());
+      return emitirRanking(rodadaId).catch(() => {});
+    }));
+  }
 }
+// Pausa por queda de conexão: o app informa quanto tempo ficou sem falar com o servidor; o
+// servidor devolve esse tempo (no máximo 30 s por pergunta, e nunca mais que o já decorrido).
+const PAUSA_MAX_MS = 30000;
+const creditoDePausa = (j: any, pedido: unknown, decorridoMs: number) =>
+  Math.max(0, Math.min(Number(pedido) || 0, PAUSA_MAX_MS - (Number(j.pausa_ms) || 0), Math.max(0, decorridoMs)));
 
 async function montarRanking(rodadaId: string) {
   const { data: rodada } = await db.from("rodada").select("*").eq("id", rodadaId).single();
@@ -181,7 +199,7 @@ async function comecarTodos(rodadaId: string) {
   // ele buscar a pergunta (estadoDe), já que nem todos abrem a tela no mesmo instante.
   for (const j of aguardando ?? []) {
     await db.from("jogador").update({
-      situacao: "em-jogo", indice_atual: 0, pergunta_iniciada_em: null,
+      situacao: "em-jogo", indice_atual: 0, pergunta_iniciada_em: null, pausa_ms: 0,
       ordem_perguntas: ordemAleatoria(total),
     }).eq("id", j.id);
   }
@@ -193,7 +211,7 @@ async function resetarRodada(rodadaId: string) {
   if (ids.length) await db.from("resposta").delete().in("jogador_id", ids);
   await db.from("jogador").update({
     pontos: 0, acertos: 0, erros: 0, situacao: "aguardando", indice_atual: 0,
-    pergunta_iniciada_em: null, ordem_perguntas: null,
+    pergunta_iniciada_em: null, pausa_ms: 0, ordem_perguntas: null,
   }).eq("rodada_id", rodadaId);
   await db.from("rodada").update({ travada: true }).eq("id", rodadaId);
   await emitirRanking(rodadaId);
@@ -216,7 +234,7 @@ async function posicoes(rodadaId: string) {
 // ---- Monta o Estado do jogador (retorno de jogador/comecar/responder) ------
 // previa = true: só espia a próxima pergunta (sem gravar o início do relógio), para o app
 // carregá-la durante o feedback e trocar de tela na hora, sem esperar a rede.
-async function estadoDe(token: string, feedback?: any, previa = false) {
+async function estadoDe(token: string, feedback?: any, previa = false, pausaMs = 0) {
   const { data: j } = await db.from("jogador").select("*").eq("token", token).maybeSingle();
   if (!j) return { _404: true };
   const [{ data: rodada }, perguntas, { geral }] = await Promise.all([
@@ -258,6 +276,12 @@ async function estadoDe(token: string, feedback?: any, previa = false) {
   let inicio = j.pergunta_iniciada_em ? new Date(j.pergunta_iniciada_em).getTime() : Date.now();
   if (!j.pergunta_iniciada_em && !previa) {
     await db.from("jogador").update({ pergunta_iniciada_em: new Date(inicio).toISOString() }).eq("id", j.id);
+  } else if (j.pergunta_iniciada_em && !previa && pausaMs > 0) {
+    const aceito = creditoDePausa(j, pausaMs, Date.now() - inicio);
+    if (aceito > 0) {
+      inicio += aceito;
+      await db.from("jogador").update({ pergunta_iniciada_em: new Date(inicio).toISOString(), pausa_ms: (Number(j.pausa_ms) || 0) + aceito }).eq("id", j.id);
+    }
   }
   const restanteMs = Math.max(0, totalMs - (Date.now() - inicio));
   // Tempo esgotado sem resposta: registra como erro (0 pts, opcao null = "não respondeu")
@@ -275,8 +299,8 @@ async function estadoDe(token: string, feedback?: any, previa = false) {
         const terminou = proximo >= total;
         await db.from("jogador").update({
           erros: j.erros + 1, indice_atual: proximo,
-          situacao: terminou ? "terminou" : "em-jogo", pergunta_iniciada_em: null,
-        }).eq("id", j.id);
+          situacao: terminou ? "terminou" : "em-jogo", pergunta_iniciada_em: null, pausa_ms: 0,
+        }).eq("id", j.id).eq("indice_atual", j.indice_atual);
         emitirEmSegundoPlano(rodada.id);
         return estadoDe(token, terminou ? undefined : { mensagem: "Tempo esgotado! 0 pontos.", pontos: 0, restanteMs: 2500 });
       }
@@ -378,7 +402,7 @@ Deno.serve(async (req) => {
     // ---------------- GET /jogador ----------------
     if (rota === "/jogador" && req.method === "GET") {
       if (!bearer) return erro("Sem autenticação.", 401);
-      const e = await estadoDe(bearer, undefined, url.searchParams.get("previa") === "1");
+      const e = await estadoDe(bearer, undefined, url.searchParams.get("previa") === "1", Number(url.searchParams.get("pausa")) || 0);
       if ((e as any)._404) return erro("Participação não encontrada.", 401);
       return json(e);
     }
@@ -397,9 +421,9 @@ Deno.serve(async (req) => {
         // embaralha as perguntas só pra ESTE jogador (cada um que começa embaralha diferente).
         const total = (await perguntasDaRodada(j.rodada_id)).length;
         await db.from("jogador").update({
-          situacao: "em-jogo", indice_atual: 0, pergunta_iniciada_em: null,
+          situacao: "em-jogo", indice_atual: 0, pergunta_iniciada_em: null, pausa_ms: 0,
           ordem_perguntas: ordemAleatoria(total),
-        }).eq("id", j.id);
+        }).eq("id", j.id).eq("situacao", "aguardando");
         emitirEmSegundoPlano(rodada.id);
       }
       return json(await estadoDe(bearer));
@@ -425,7 +449,8 @@ Deno.serve(async (req) => {
 
       const segs = tempoDaPergunta(q, rodada);
       const totalMs = segs * 1000;
-      const inicio = j.pergunta_iniciada_em ? new Date(j.pergunta_iniciada_em).getTime() : Date.now();
+      let inicio = j.pergunta_iniciada_em ? new Date(j.pergunta_iniciada_em).getTime() : Date.now();
+      if (j.pergunta_iniciada_em) inicio += creditoDePausa(j, body.pausa, Date.now() - inicio);
       const restanteMs = Math.max(0, totalMs - (Date.now() - inicio));
       const acertou = Number(body.opcao) === q.correta;
       // Pontuação por velocidade (inferida do contrato): 500 na trave, 1000 instantâneo, 0 se erra.
@@ -433,7 +458,7 @@ Deno.serve(async (req) => {
 
       const proximo = j.indice_atual + 1;
       const terminou = proximo >= perguntas.length;
-      const [, { error: erroJogador }] = await Promise.all([db.from("resposta").insert({
+      const [{ error: erroResposta }, { error: erroJogador }] = await Promise.all([db.from("resposta").insert({
         jogador_id: j.id, ordem: j.indice_atual, opcao: Number(body.opcao),
         acertou, pontos, ms: totalMs - restanteMs,
       }), db.from("jogador").update({
@@ -444,8 +469,10 @@ Deno.serve(async (req) => {
         situacao: terminou ? "terminou" : "em-jogo",
         // null: o cronômetro da próxima pergunta só começa quando ela for de fato buscada
         // (estadoDe carimba na hora), não agora — o jogador ainda está vendo o feedback.
-        pergunta_iniciada_em: null,
-      }).eq("id", j.id)]);
+        pergunta_iniciada_em: null, pausa_ms: 0,
+      }).eq("id", j.id).eq("indice_atual", j.indice_atual)]);
+      // Resposta duplicada (reenvio depois de uma queda): o servidor já a registrou.
+      if (erroResposta) return erro("Resposta já registrada.", 409);
       if (erroJogador) return erro("Não foi possível registrar a resposta.", 500);
       emitirEmSegundoPlano(rodada.id);
 

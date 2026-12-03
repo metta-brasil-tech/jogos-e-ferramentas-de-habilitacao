@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
-import { API, SUPABASE_URL, SUPABASE_KEY, CLIENTE } from './config.js?v=20261203c';
+import { API, SUPABASE_URL, SUPABASE_KEY, CLIENTE } from './config.js?v=20261203d';
 export const pausa=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // URL absoluta da PASTA da página atual (sem o nome do arquivo). Serve pra montar links pra
 // copiar/compartilhar que funcionem tanto na raiz quanto numa subpasta de cliente (ex.: /vilarejo/).
@@ -57,7 +57,7 @@ export function guardarToken(id,token,storage) {
 export function relogio(restanteMs,agora=()=>performance.now()) {
  const inicio=agora();return ()=>Math.max(0,restanteMs-(agora()-inicio));
 }
-export async function api(rota,{token,body,timeout=5000}={}) {
+export async function api(rota,{token,body,timeout=12000}={}) {
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
  try {
   const res=await fetch(urlDaRota(rota),{method:body===undefined?'GET':'POST',cache:'no-store',signal:controller.signal,headers:{
@@ -68,14 +68,16 @@ export async function api(rota,{token,body,timeout=5000}={}) {
   return dados;
  } finally {clearTimeout(timer);}
 }
-export async function enviarResposta(body,{pedir,restante,avisar=()=>{},pausa:esperar=pausa}) {
- // Reenvia a mesma resposta: o servidor reconhece uma resposta já registrada.
- while(restante()>0) {
+export async function enviarResposta(body,{pedir,restante,avisar=()=>{},pausa:esperar=pausa,limiteMs=120000}) {
+ // Reenvia a mesma resposta, uma tentativa de cada vez: o servidor reconhece uma resposta já
+ // registrada (409). Com a conexão fora o relógio fica pausado, então insiste até voltar.
+ const ini=performance.now();let tentativa=0;
+ while(restante()>0 && performance.now()-ini<limiteMs) {
   try {return await pedir(body);} catch(e) {
    if(e.status===409) return null;
-   if(e.status && e.status<500) throw e;
-   avisar('Reconectando');if(restante()<=0) break;
-   await esperar(Math.min(600,restante()));
+   if(e.status && e.status<500 && e.status!==429) throw e;
+   avisar('Reconectando');
+   await esperar(Math.min(3000,500*(++tentativa)));
   }
  }
  return null;

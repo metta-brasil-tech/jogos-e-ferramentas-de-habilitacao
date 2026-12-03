@@ -1,4 +1,4 @@
-import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203c';
+import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203d';
 const $=id=>document.getElementById(id);
 let config=null,senha='',rodada=null,espera=null,ocupado=false;
 // Com ?r=<rodada> a página vira o painel do gestor DESSA rodada (link do gestor, gerado no admin).

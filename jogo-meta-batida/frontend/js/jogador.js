@@ -1,10 +1,24 @@
-import { api, lerToken, guardarToken, relogio, enviarResposta, imagemLocal, elemento, desenharPodio, listasPorCargo, conectarRanking, aplicarCargoFixo, aplicarMarca, linkComTenant } from './cliente.js?v=20261203c';
+import { api, lerToken, guardarToken, relogio, enviarResposta, imagemLocal, elemento, desenharPodio, listasPorCargo, conectarRanking, aplicarCargoFixo, aplicarMarca, linkComTenant } from './cliente.js?v=20261203d';
 const $=id=>document.getElementById(id);
 const telas=['entrada','instrucoes','jogo','feedback','final'];
 const rodadaLink=new URLSearchParams(globalThis.location?.search ?? '').get('r');
 let token=null,estado=null,config=null,lojas=new Map(),geral=false;
 let ocupado=false,sincronizando=false,configurando=false,enviando=false,respondida=null,restante=()=>0;
 let proxima=null,perguntaAtual=null,feedbackAte=0,proximoSync=0,ultimaConsulta=0,rankingEm=0,tela='entrada',esperou=false;
+// ---- Conexão: se o app perde contato com o servidor, o relógio da pergunta PAUSA e o servidor
+// devolve esse tempo quando a conexão volta (até 30 s por pergunta). ----
+let baseMs=0,baseT=0,totalMsPergunta=0,pausadoDesde=null,falhas=0,proximaVerificacao=0,ultimaConfig=0,podioSemDesde=null;
+const jitter=ms=>ms*(0.8+Math.random()*0.4);
+const INTERVALO={instrucoes:5000,jogo:25000,final:30000,entrada:8000};
+const pausaAgora=()=>pausadoDesde!==null?Math.round(performance.now()-pausadoDesde):0;
+const textoPausa=()=>tela==='jogo'?'Sem conexão. Seu tempo está pausado e volta a correr quando a conexão voltar.':'Reconectando. Aguarde…';
+function semConexao(desde) {if(pausadoDesde===null)pausadoDesde=desde;falhas++;status(textoPausa());}
+function comConexao() {pausadoDesde=null;falhas=0;}
+const falhaDeRede=e=>!e.status || e.status>=500 || e.status===429;
+restante=()=>{
+ const pausa=pausadoDesde!==null?performance.now()-pausadoDesde:0;
+ return Math.max(0,Math.min(totalMsPergunta||baseMs,baseMs-(performance.now()-baseT)+pausa));
+};
 const status=mensagem=>{$('status').textContent=mensagem;};
 function mostrar(id) {document.body.classList.toggle('em-jogo',id==='jogo');tela=id;for(const t of telas)$(t).hidden=t!==id;}
 const verLoja=()=>estado.rodada.podio==='loja'&&Boolean(estado.jogador.loja)&&!geral;
@@ -19,11 +33,11 @@ const assinarRanking=conectarRanking({
   if(tela==='final' && performance.now()-rankingEm>5000){rankingEm=performance.now();void atualizarLista();}
   if(dados.liberada && estado?.rodada.travada && !sincronizando)void sincronizar();
  },
- aoStatus:s=>{if(!enviando)status(s==='SUBSCRIBED'?'':'Reconectando ao pódio…');}
+ aoStatus:s=>{if(s==='SUBSCRIBED'){podioSemDesde=null;if(!enviando && pausadoDesde===null)status('');}else if(podioSemDesde===null)podioSemDesde=performance.now();}
 });
 function conectar() {assinarRanking(estado?estado.rodada.id:rodadaLink);}
 async function configurar() {
- if(configurando)return;configurando=true;
+ if(configurando)return;configurando=true;ultimaConfig=performance.now();
  try {
   const c=await api('/api/config'+(rodadaLink?'?r='+encodeURIComponent(rodadaLink):''));config=c;lojas=new Map(c.lojas.map(l=>[l.filial,l.rotulo]));aplicarMarca(c);
   $('criar-rodada').href=linkComTenant('gerente.html');
@@ -46,7 +60,7 @@ async function configurar() {
    if(token)await sincronizar();
   }
   conectar();
- } catch {status('Reconectando. Aguarde…');} finally {configurando=false;}
+ } catch {if(!estado)status('Reconectando. Aguarde…');} finally {configurando=false;}
 }
 const atualizarLista=listasPorCargo($('listas'),$('ranking'),()=>({rodadaId:estado?.rodada.id,lojas,id:estado?.jogador.id}));
 // Regras da tela de espera, montadas com os dados da própria rodada (perguntas, tempo, pódio).
@@ -105,7 +119,7 @@ function renderizar(e,latencia=0) {
   desenharRegras(e);return;}
  if(!e.pergunta)return;
  const q=e.pergunta;
- restante=relogio(Math.max(0,q.restanteMs-latencia));
+ totalMsPergunta=(q.segundos ?? e.rodada.segundos)*1000;baseMs=Math.max(0,q.restanteMs-latencia);baseT=performance.now();
  if(perguntaAtual!==q.id) {
   perguntaAtual=q.id;respondida=null;
   $('numero').textContent='PERGUNTA '+q.numero+' / '+q.total;$('tema').textContent=q.tema;
@@ -125,17 +139,22 @@ async function sincronizar(iniciar=false) {
  if(!token || sincronizando || enviando)return;
  sincronizando=true;const inicio=performance.now();
  try {
-  const e=await api(iniciar?'/api/comecar':'/api/jogador',{token,...(iniciar?{body:{}}:{})});
-  status('');renderizar(e,performance.now()-inicio);ultimaConsulta=performance.now();
-  if(tela!=='feedback')proximoSync=performance.now()+(tela==='jogo'&&restante()===0?400:3000);
+  const pausa=pausaAgora();
+  const e=await api(iniciar?'/api/comecar':'/api/jogador'+(pausa>0?'?pausa='+pausa:''),{token,...(iniciar?{body:{}}:{})});
+  comConexao();status('');renderizar(e,performance.now()-inicio);ultimaConsulta=performance.now();
+  if(tela!=='feedback') {
+   proximoSync=performance.now()+(tela==='jogo'&&restante()===0?400:0);
+   proximaVerificacao=performance.now()+jitter(INTERVALO[tela] ?? 8000);
+  }
  } catch(e) {
   if(e.status===401) {token=null;estado=null;assinarRanking(null);mostrar('entrada');status('Sua participação não foi encontrada. Entre novamente.');}
-  else {status('Reconectando. Aguarde…');proximoSync=performance.now()+800;}
+  else if(falhaDeRede(e)) {semConexao(inicio);proximoSync=performance.now()+jitter(Math.min(8000,1000*2**Math.min(falhas,3)));}
+  else {status(e.message || 'Não foi possível continuar.');proximoSync=performance.now()+5000;}
  } finally {sincronizando=false;}
 }
 function atualizarRelogio() {
  const ms=restante(),s=Math.ceil(ms/1000);
- $('segundos').textContent=s+' s';const total=(estado.pergunta?.segundos ?? estado.rodada.segundos)*1000;$('barra').value=100*ms/total;
+ $('segundos').textContent=(pausadoDesde!==null?'⏸ ':'')+s+' s';$('jogo').classList.toggle('pausado',pausadoDesde!==null);const total=(estado.pergunta?.segundos ?? estado.rodada.segundos)*1000;$('barra').value=100*ms/total;
  $('barra').setAttribute('aria-valuetext',s+' segundos restantes');
  $('jogo').classList.toggle('urgente',s<=5);$('jogo').classList.toggle('aviso',s>5 && ms<total/2);
  if(ms===0 || respondida!==null)for(const b of $('opcoes').children)b.disabled=true;
@@ -147,7 +166,12 @@ async function responder(id,opcao) {
  try {
   // /api/responder já devolve o estado com o feedback (acertou/errou + pontos) embutido —
   // usar essa resposta direto evita 1 round-trip extra e é o que faz a tela de feedback aparecer.
-  const e=await enviarResposta({perguntaId:id,opcao},{restante,avisar:status,pedir:body=>api('/api/responder',{token,body,timeout:Math.max(1,Math.min(2500,restante()))})});
+  const pedir=async body=>{
+   const t0=performance.now();
+   try {const r=await api('/api/responder',{token,body:{...body,pausa:pausaAgora()},timeout:10000});comConexao();return r;}
+   catch(e) {if(falhaDeRede(e))semConexao(t0);throw e;}
+  };
+  const e=await enviarResposta({perguntaId:id,opcao},{restante,avisar:()=>status(textoPausa()),pedir});
   status('');
   if(e)renderizar(e);else await sincronizar();
  } catch(e) {status(e.message);await sincronizar();}
@@ -190,10 +214,18 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(token)
 setInterval(()=>{
  if(tela==='jogo')atualizarRelogio();
  if(tela==='feedback' && proxima && performance.now()>=feedbackAte && !enviando){const p=proxima;proxima=null;renderizar(p);void sincronizar();return;}
+ if(podioSemDesde!==null && performance.now()-podioSemDesde>20000 && pausadoDesde===null && !enviando && tela!=='jogo')status('Pódio ao vivo reconectando…');
  if(token && !enviando && !sincronizando) {
   const agora=performance.now();
-  if((tela==='jogo' && restante()===0 && agora>=proximoSync) || (tela==='feedback' && agora>=feedbackAte && agora>=proximoSync) || (tela!=='feedback' && agora-ultimaConsulta>=3000 && agora>=proximoSync))void sincronizar();
+  if((tela==='jogo' && restante()===0 && agora>=proximoSync) || (tela==='feedback' && agora>=feedbackAte && agora>=proximoSync) || (tela!=='feedback' && agora>=proximaVerificacao && agora>=proximoSync))void sincronizar();
  }
 },100);
-setInterval(()=>{if(!estado || tela==='final')void configurar();},5000);
+// A configuração (lojas, marca) quase não muda: sem participação, a cada 8 s; no fim, a cada 30 s.
+setInterval(()=>{
+ if(!estado) {if(performance.now()-ultimaConfig>=8000)void configurar();}
+ else if(tela==='final' && performance.now()-ultimaConfig>=30000)void configurar();
+},2000);
+// Queda e volta do sinal do aparelho: pausa o relógio na hora e retoma assim que voltar.
+window.addEventListener('offline',()=>{if(token)semConexao(performance.now());});
+window.addEventListener('online',()=>{proximoSync=0;if(token)void sincronizar();else void configurar();});
 void configurar();

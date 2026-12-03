@@ -195,3 +195,6 @@ main [role=status]{color:var(--amarelo);font-size:15px;font-weight:600}
 .telao.placar-completo .medalha{padding:9px 0;grid-template-columns:72px minmax(0,1fr) auto}
 .telao.placar-completo .colocacao{font-size:36px}
 .telao.placar-completo .nome-podio{font-size:clamp(18px,1.8vw,26px)}
+/* Sem conexão: o tempo da pergunta fica pausado (⏸) até a conexão voltar. */
+#jogo.pausado #segundos{color:#FFB618;animation:piscar-pausa 1s steps(2,start) infinite}
+@keyframes piscar-pausa{50%{opacity:.45}}

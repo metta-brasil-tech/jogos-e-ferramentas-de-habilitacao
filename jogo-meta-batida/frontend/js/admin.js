@@ -1,5 +1,5 @@
-import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203b';
-import { API, CLIENTE } from './config.js?v=20261203b';
+import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203c';
+import { API, CLIENTE } from './config.js?v=20261203c';
 const $=id=>document.getElementById(id);
 let senha='',estado=null;
 // Bloco em foco na aba Perguntas: '' = todos; SEM_BLOCO = perguntas sem bloco; outro = nome do bloco.
@@ -235,6 +235,19 @@ function mostrarSucesso(titulo,detalhe) {
  caixa.hidden=false;caixa.scrollIntoView?.({block:'center',behavior:'smooth'});
  clearTimeout(sucessoTimer);sucessoTimer=setTimeout(()=>{caixa.hidden=true;},10000);
 }
+// Texto das perguntas ativas desta visão, com a correta entre ** (para copiar e colar em outro lugar).
+function textoDasPerguntas() {
+ const lista=estado.perguntasAtivas.filter(noBloco).slice().reverse();
+ const um=(p,i)=>[(i+1)+'. '+p.texto,...p.opcoes.map((o,k)=>LETRAS[k]+') '+(k===p.correta?'**'+o+'**':o))].join('\n');
+ return lista.map(um).join('\n\n');
+}
+$('copiar-perguntas').addEventListener('click',async()=>{
+ const texto=textoDasPerguntas(),n=estado.perguntasAtivas.filter(noBloco).length;
+ if(!n)return mensagem('Não há perguntas ativas nesta visão.');
+ try {await navigator.clipboard.writeText(texto);}
+ catch {const t=elemento('textarea');t.value=texto;document.body.append(t);t.select();document.execCommand('copy');t.remove();}
+ mostrarSucesso(n===1?'1 pergunta copiada':n+' perguntas copiadas','A alternativa correta de cada uma vai entre ** no texto copiado.');
+});
 async function acaoPergunta(acao,id) {await chamar(acao,{id});await atualizar();}
 function editarPergunta(p) {
  const div=elemento('div',undefined,'edicao-pergunta');

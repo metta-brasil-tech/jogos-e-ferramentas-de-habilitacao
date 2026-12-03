@@ -1,4 +1,4 @@
-import { api, desenharPodio, desenharRanking, origem, elemento, listasPorCargo, conectarRanking, aplicarMarca, aplicarCargoFixo } from './cliente.js?v=20261203b';
+import { api, desenharPodio, desenharRanking, origem, elemento, listasPorCargo, conectarRanking, aplicarMarca, aplicarCargoFixo } from './cliente.js?v=20261203c';
 const $=id=>document.getElementById(id);
 const rodadaLink=new URLSearchParams(globalThis.location?.search ?? '').get('r');
 let lojas=new Map(),dados=null,config=null,ocupado=false,listaEm=0,completo=false,completoEm=0,pedindoCompleto=false;

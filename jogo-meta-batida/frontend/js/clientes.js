@@ -1,4 +1,4 @@
-import { api, elemento, baseUrl } from './cliente.js?v=20261203b';
+import { api, elemento, baseUrl } from './cliente.js?v=20261203c';
 const $=id=>document.getElementById(id);
 let senhaMaster='';
 const mensagem=m=>{$('mensagem').textContent=m;};

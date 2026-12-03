@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
-import { API, SUPABASE_URL, SUPABASE_KEY, CLIENTE } from './config.js?v=20261127g';
+import { API, SUPABASE_URL, SUPABASE_KEY, CLIENTE } from './config.js?v=20261203b';
 export const pausa=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // URL absoluta da PASTA da página atual (sem o nome do arquivo). Serve pra montar links pra
 // copiar/compartilhar que funcionem tanto na raiz quanto numa subpasta de cliente (ex.: /vilarejo/).
@@ -136,6 +136,12 @@ export function listasPorCargo(botoes,lista,contexto) {
 // e o campo loja passa a se chamar pelo rótulo do cliente (ex.: "setor").
 export function aplicarCargoFixo(config,listas) {
  const t=config?.tenant;if(!t)return;
+ // Cliente com lista própria de cargos (ex.: Gerente, Vendedor, Outro): o resto some.
+ if(t.cargos?.length && !t.cargoFixo){
+  const chave=t.cargos.join('|'),sel=document.getElementById('cargo');
+  if(sel && sel.dataset.cargos!==chave){for(const op of [...sel.options])if(op.value && !t.cargos.includes(op.textContent))op.remove();sel.dataset.cargos=chave;}
+  if(listas && listas.botoes && listas.botoes.dataset.cargos!==chave){listas.carregar.montar(['Geral',...t.cargos]);listas.botoes.dataset.cargos=chave;}
+ }
  if(t.rotuloLoja){
   const rl=t.rotuloLoja;
   const lab=document.querySelector('label[for="loja"]');if(lab)lab.textContent='Seu '+rl;

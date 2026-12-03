@@ -185,3 +185,13 @@ main [role=status]{color:var(--amarelo);font-size:15px;font-weight:600}
 
 /* Logo do cliente anexada ao bloco: selo claro, para aparecer em qualquer cor de logo. */
 .marca .logo-cliente.logo-bloco{background:#fff;padding:4px 12px;border-radius:10px;height:44px;width:auto;max-width:200px;object-fit:contain}
+
+/* Placar completo no telão: 5 primeiros à esquerda (grandes), os demais à direita. */
+.telao.placar-completo .medalha{padding:12px 0}
+.telao.placar-completo .palco-ranking .ranking{max-height:72vh;overflow:auto}
+.telao.placar-completo .linha{font-size:20px}
+.telao.placar-completo .palco{margin:16px auto}
+.telao.placar-completo h1{font-size:clamp(30px,3vw,46px);margin:4px 0 8px}
+.telao.placar-completo .medalha{padding:9px 0;grid-template-columns:72px minmax(0,1fr) auto}
+.telao.placar-completo .colocacao{font-size:36px}
+.telao.placar-completo .nome-podio{font-size:clamp(18px,1.8vw,26px)}

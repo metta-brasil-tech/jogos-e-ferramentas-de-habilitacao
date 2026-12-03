@@ -1,4 +1,4 @@
-import { api, lerToken, guardarToken, relogio, enviarResposta, imagemLocal, elemento, desenharPodio, listasPorCargo, conectarRanking, aplicarCargoFixo, aplicarMarca, linkComTenant } from './cliente.js?v=20261127g';
+import { api, lerToken, guardarToken, relogio, enviarResposta, imagemLocal, elemento, desenharPodio, listasPorCargo, conectarRanking, aplicarCargoFixo, aplicarMarca, linkComTenant } from './cliente.js?v=20261203b';
 const $=id=>document.getElementById(id);
 const telas=['entrada','instrucoes','jogo','feedback','final'];
 const rodadaLink=new URLSearchParams(globalThis.location?.search ?? '').get('r');
@@ -168,10 +168,13 @@ function verCampoLoja() {
  const semLoja=['Regional','Outro'].includes($('cargo').value) || Boolean(config?.rodada?.loja);
  $('campo-loja').hidden=semLoja;$('loja').required=!semLoja;if(semLoja)$('loja').value='';
 }
-$('cargo').addEventListener('change',()=>{verNomes();verCampoLoja();});
+$('cargo').addEventListener('change',()=>{verNomes();verCampoLoja();$('nome').maxLength=$('cargo').value==='Outro'?20:60;if($('cargo').value==='Outro')$('nome').value=$('nome').value.slice(0,20);});
 $('formulario').addEventListener('submit',async evento=>{
  evento.preventDefault();if(ocupado || !config?.liberado)return;ocupado=true;$('entrar').disabled=true;
  try {
+  const nomeDigitado=($('nome-lista').required && $('nome-lista').value!=='outro'?$('nome-lista').value:$('nome').value).trim();
+  if(/^[=+\-@]/.test(nomeDigitado)){status('O nome não pode começar com =, +, - ou @.');return;}
+  if($('cargo').value==='Outro' && nomeDigitado.length>20){status('Use no máximo 20 caracteres.');return;}
   const r=await api('/api/entrar',{body:{cargo:$('cargo').value,nome:$('nome-lista').required && $('nome-lista').value!=='outro'?$('nome-lista').value:$('nome').value,loja:$('loja').value,...(rodadaLink?{rodadaId:rodadaLink}:{}),...(token?{token}:{})}});
   token=r.token;
   await sincronizar();

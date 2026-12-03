@@ -1,5 +1,5 @@
-import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261127g';
-import { API, CLIENTE } from './config.js?v=20261127g';
+import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203b';
+import { API, CLIENTE } from './config.js?v=20261203b';
 const $=id=>document.getElementById(id);
 let senha='',estado=null;
 // Bloco em foco na aba Perguntas: '' = todos; SEM_BLOCO = perguntas sem bloco; outro = nome do bloco.

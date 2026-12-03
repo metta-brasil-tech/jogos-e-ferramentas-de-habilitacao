@@ -328,7 +328,7 @@ Deno.serve(async (req) => {
         }; })() : null,
         lojas: lojas ?? [],
         nomes,
-        tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja },
+        tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja, cargos: tenant.cargos, placarCompleto: tenant.placar_completo },
       });
     }
 
@@ -341,7 +341,22 @@ Deno.serve(async (req) => {
       const nome = String(body.nome ?? "").trim();
       if (!nome) return erro("Informe seu nome.");
       const cargo = String(body.cargo ?? "").trim() || "Vendedor";
-      const loja = body.loja || null;
+      // Cargos permitidos do cliente (se definidos).
+      if (Array.isArray(tenant.cargos) && tenant.cargos.length && !tenant.cargos.includes(cargo)) return erro("Cargo inválido.");
+      // Nome: sem caracteres de controle; "Outro" tem no máximo 20 caracteres; nunca começa com
+      // = + - @ (evita fórmula/comando ao abrir o resultado numa planilha).
+      if (/[\u0000-\u001f\u007f]/.test(nome)) return erro("O nome tem caracteres inválidos.");
+      if (nome.length > (cargo === "Outro" ? 20 : 60)) return erro(cargo === "Outro" ? "Use no máximo 20 caracteres." : "O nome é muito longo.");
+      if (/^[=+\-@]/.test(nome)) return erro("O nome não pode começar com =, +, - ou @.");
+      // "Outro" não escolhe loja; os demais escolhem uma das lojas do cliente.
+      let loja = cargo === "Outro" ? null : (body.loja || null);
+      if (cargo !== "Outro" && cargo !== "Regional") {
+        const { data: lj } = await db.from("loja").select("filial").eq("tenant_id", tenant.id);
+        if ((lj ?? []).length) {
+          if (!loja) return erro("Escolha a sua loja.");
+          if (!(lj ?? []).some((l: any) => l.filial === loja)) return erro("Loja inválida.");
+        }
+      }
 
       const { data: existente } = await db.from("jogador").select("id,token")
         .eq("rodada_id", rodada.id).eq("nome", nome).maybeSingle();
@@ -544,7 +559,7 @@ Deno.serve(async (req) => {
           perguntasExcluidas: ps.filter((p: any) => p.excluida_em)
             .map((p: any) => ({ id: p.id, texto: p.texto, bloco: p.bloco, excluidaEm: p.excluida_em })),
           blocos, blocosLogo, lojas: lojas ?? [],
-          tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja },
+          tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja, cargos: tenant.cargos, placarCompleto: tenant.placar_completo },
         });
       }
 
@@ -751,7 +766,8 @@ Deno.serve(async (req) => {
       const ESTADO_TEXTO: Record<string, string> = {
         correta: "sim", errada: "não", "tempo-esgotado": "não respondeu (tempo esgotado)", "nao-chegou": "não respondeu",
       };
-      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      // Neutraliza fórmula de planilha: texto que começa com = + - @ ganha um apóstrofo na frente.
+      const esc = (v: unknown) => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
       const cabecalho = ["nome", "cargo", "loja", "pontos", "acertos", "erros",
         ...perguntas.flatMap((_: any, i: number) => [`P${i + 1} resposta`, `P${i + 1} certo`])];
       const linhas = jogadores.map((j: any) => {
@@ -863,7 +879,7 @@ Deno.serve(async (req) => {
       let q = db.from("jogador").select("id,nome,loja,cargo,pontos").eq("rodada_id", rodadaId);
       if (cargo) q = q.eq("cargo", cargo);
       const { data } = await q;
-      const linhas = (data ?? []).sort((a, b) => b.pontos - a.pontos)
+      const linhas = (data ?? []).sort((a, b) => b.pontos - a.pontos || String(a.nome).localeCompare(String(b.nome), "pt-BR"))
         .map((p, i) => ({ id: p.id, nome: p.nome, loja: p.loja, cargo: p.cargo, pontos: p.pontos, posicao: i + 1 }));
       return json({ linhas });
     }

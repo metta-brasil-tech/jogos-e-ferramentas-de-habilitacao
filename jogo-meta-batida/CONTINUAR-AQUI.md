@@ -133,3 +133,14 @@ Contrato completo da API (do sistema antigo, referência): `docs/contrato-api.md
   (`GET /jogador?previa=1`, não inicia o relógio) e o ranking ao vivo sai em segundo plano.
 - Todos os consultores usam a mesma senha de admin; qualquer um edita qualquer bloco.
 
+## 10. Cliente `sipolatti` (2026-12-03)
+
+Quiz de **Serviços** para os vendedores (garantia estendida, danos elétricos, seguro de
+eletrônicos, Residencial e Vida+ da Mapfre, E-book Premiado, método de oferta, objeções, venda
+pelo link, móveis, meta por hora). Fontes: Playbook de Serviços dez/2026, Guia Prático Assurant,
+Residencial e Vida+ (Mapfre) e Regras, Prêmios e Comissionamento. 25 perguntas no bloco
+"Serviços Sipolatti · Dez 2026", 30 s cada; rodada "Quiz de Serviços · Sipolatti". Logo branca no
+Storage (`logos/<tenant>/sipolatti-branca.png`) e em `tenant.logo_url`. Só há uma loja
+("Rede Sipolatti"): importar a lista real das lojas quando disponível. Valores e vigências das
+perguntas são os dos materiais de dez/2026 (campanhas e preços mudam).
+

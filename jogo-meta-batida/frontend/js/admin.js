@@ -1,5 +1,5 @@
-import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203d';
-import { API, CLIENTE } from './config.js?v=20261203d';
+import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261207a';
+import { API, CLIENTE } from './config.js?v=20261207a';
 const $=id=>document.getElementById(id);
 let senha='',estado=null;
 // Bloco em foco na aba Perguntas: '' = todos; SEM_BLOCO = perguntas sem bloco; outro = nome do bloco.
@@ -27,7 +27,11 @@ function linkCopiavel(rotulo,url) {
 
 // ---- Rodadas ----------------------------------------------------------
 function desenharRodadas() {
- $('lista-rodadas').replaceChildren(...estado.rodadas.map(r=>{
+ // Agrupadas por cliente (nome do kit); rodadas sem kit ficam em "Sem kit".
+ const clienteDe=r=>r.bloco?((estado.kits||{})[r.bloco]?.cliente||r.bloco):'Sem kit';
+ const ordem=[...new Set(estado.rodadas.map(clienteDe))];
+ const porCliente=new Map(ordem.map(n=>[n,estado.rodadas.filter(r=>clienteDe(r)===n)]));
+ const cartoes=estado.rodadas.map(r=>{
   const card=elemento('article',undefined,'painel');
   card.append(elemento('h3',r.nome));
   card.append(elemento('p',`${r.status} · ${r.travada?'travada (aguardando início)':'liberada'} · pódio ${r.podio}${r.bloco?' · bloco "'+r.bloco+'"':''}`));
@@ -52,8 +56,10 @@ function desenharRodadas() {
   xlsx.target='_blank';xlsx.rel='noopener';
   barra.append(xlsx);
   card.append(barra);
-  return card;
- }));
+  return [r.id,card];
+ });
+ const porId=new Map(cartoes);
+ $('lista-rodadas').replaceChildren(...ordem.flatMap(n=>[elemento('h3',`${n} (${porCliente.get(n).length})`,'grupo-cliente'),...porCliente.get(n).map(r=>porId.get(r.id))]));
  if(!estado.rodadas.length)$('lista-rodadas').replaceChildren(elemento('p','Nenhuma rodada ainda.'));
 }
 async function acaoRodada(acao,id) {await chamar(acao,{id});await atualizar();}
@@ -317,8 +323,33 @@ function desenharFiltroBlocos() {
  $('bloco-logo').hidden=!blocoNomeado();
  $('logo-previa-img').hidden=!logo;if(logo)$('logo-previa-img').src=logo;
  $('logo-previa-vazio').hidden=Boolean(logo);$('logo-remover').hidden=!logo;
+ desenharKit();
  $('titulo-lote').textContent=blocoNomeado()?'Cadastrar perguntas no bloco "'+blocoAtual+'"':'Cadastrar perguntas (em lote)';
 }
+// ---- Kit do cliente (dados do bloco: cliente, frase, cargos, lojas, placar) ----------------------
+function desenharKit() {
+ $('kit-config').hidden=!blocoNomeado();if(!blocoNomeado())return;
+ const k=(estado.kits||{})[blocoAtual]||{},lojas=(estado.lojasKit||{})[blocoAtual]||[];
+ $('kit-cliente').value=k.cliente||'';$('kit-sobretitulo').value=k.sobretitulo||'';
+ $('kit-cargos').value=(k.cargos||[]).join(', ');$('kit-rotulo-loja').value=k.rotuloLoja||'';
+ $('kit-placar').value=k.placarCompleto===true?'sim':k.placarCompleto===false?'nao':'';
+ $('kit-lojas').value=lojas.map(l=>l.nome?l.filial+' - '+l.nome:l.filial).join('\n');
+ const gerente=linkComTenant('gerente.html?k='+encodeURIComponent(blocoAtual));
+ $('kit-links').replaceChildren(linkCopiavel('Link do gerente deste kit (cria rodada só com estas perguntas)',gerente));
+}
+$('kit-salvar').addEventListener('click',async()=>{
+ if(!blocoNomeado())return;
+ try {
+  const p=$('kit-placar').value;
+  await chamar('bloco-salvar',{bloco:blocoAtual,cliente:$('kit-cliente').value,sobretitulo:$('kit-sobretitulo').value,cargos:$('kit-cargos').value,rotuloLoja:$('kit-rotulo-loja').value,placarCompleto:p===''?null:p==='sim',lojasTexto:$('kit-lojas').value});
+  await atualizar();mostrarSucesso('Kit salvo com sucesso','As rodadas deste kit já usam os novos dados.');
+ } catch(err) {mensagem(err.message||'Não foi possível salvar o kit.');}
+});
+$('kit-apagar').addEventListener('click',async()=>{
+ if(!blocoNomeado()||!confirm('Apagar o kit "'+blocoAtual+'" e as perguntas dele? Só é possível se ele não tiver rodadas.'))return;
+ try {await chamar('bloco-apagar',{bloco:blocoAtual});blocoAtual='';await atualizar();mensagem('Kit apagado.');}
+ catch(err) {mensagem(err.message||'Não foi possível apagar o kit.');}
+});
 function trocarBloco(novo,abrirVazio=false) {
  if(novo===blocoAtual && !abrirVazio)return true;
  if($('lote-perguntas').children.length && !confirm('Há perguntas não salvas na área de cadastro. Descartar e trocar de bloco?')){$('filtro-bloco').value=blocoAtual;return false;}

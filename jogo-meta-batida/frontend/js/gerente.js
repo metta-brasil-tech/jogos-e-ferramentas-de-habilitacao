@@ -1,8 +1,10 @@
-import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261203d';
+import { api, elemento, linkComTenant, aplicarMarca } from './cliente.js?v=20261207a';
 const $=id=>document.getElementById(id);
 let config=null,senha='',rodada=null,espera=null,ocupado=false;
 // Com ?r=<rodada> a página vira o painel do gestor DESSA rodada (link do gestor, gerado no admin).
 const rodadaLink=new URLSearchParams(globalThis.location?.search ?? '').get('r');
+// Com ?k=<kit> o gerente só cria rodada com as perguntas (e logo, cargos, lojas) daquele cliente.
+const kit=new URLSearchParams(globalThis.location?.search ?? '').get('k') || '';
 const status=m=>{$('status').textContent=m;};
 function verCampos() {
  const papel=$('papel').value,nomes=config?.nomes?.[papel] ?? [],lista=nomes.length>0,campo=$('nome-lista');
@@ -35,7 +37,7 @@ $('formulario').addEventListener('submit',async e=>{
  e.preventDefault();if(ocupado)return;ocupado=true;status('');senha=$('senha').value;
  try {
   const responsavel=$('nome-lista').required && $('nome-lista').value!=='outro'?$('nome-lista').value:$('nome').value;
-  rodada=await api('/api/gerente',{body:{senha,acao:'criar',papel:$('papel').value,responsavel,loja:$('loja').value,publico:$('publico').value,nomeRodada:$('nome-rodada-novo').value.trim()}});
+  rodada=await api('/api/gerente',{body:{senha,acao:'criar',papel:$('papel').value,responsavel,loja:$('loja').value,publico:$('publico').value,nomeRodada:$('nome-rodada-novo').value.trim(),kit}});
   mostrar();espera=setInterval(acompanhar,3000);
  } catch(erro) {status(erro.message);} finally {ocupado=false;}
 });
@@ -59,7 +61,7 @@ $('encerrar').addEventListener('click',async()=>{
 });
 async function iniciar() {
  try {
-  config=await api('/api/config');aplicarMarca(config);
+  config=await api('/api/config'+(kit?'?k='+encodeURIComponent(kit):''));aplicarMarca(config);
   for(const l of config.lojas){const op=elemento('option',l.rotulo);op.value=l.filial;$('loja').append(op);}
  } catch {status('Não foi possível carregar. Atualize a página.');}
 }

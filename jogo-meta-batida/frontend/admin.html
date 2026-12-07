@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin · Meta Batida</title><link rel="stylesheet" href="css/jogo.css?v=20261203d"><link rel="stylesheet" href="css/admin.css?v=20261203d"><script type="module" src="js/admin.js?v=20261203d"></script></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin · Meta Batida</title><link rel="stylesheet" href="css/jogo.css?v=20261207a"><link rel="stylesheet" href="css/admin.css?v=20261207a"><script type="module" src="js/admin.js?v=20261207a"></script></head>
 <body class="pagina-admin"><header class="marca"><img class="logo-cliente" src="img/logo-metta.svg" alt="Metta" width="150" height="42"><span>ADMIN · META BATIDA</span><img class="logo-metta" src="img/logo-metta.svg" alt="Metta" width="120" height="26"></header>
 <main class="admin">
 <p class="sobretitulo">PAINEL DO INSTRUTOR</p><h1>Operação do jogo</h1><p id="mensagem" role="status" aria-live="polite"></p>
@@ -43,6 +43,18 @@
   <div class="logo-previa"><img id="logo-previa-img" alt="Logo do cliente neste bloco" hidden><span id="logo-previa-vazio">Sem logo neste bloco</span></div>
   <div class="logo-acoes"><label for="logo-trocar" class="discreto botao-arquivo">Anexar ou trocar logo</label><input id="logo-trocar" type="file" accept="image/png,image/jpeg,image/webp" hidden><button type="button" id="logo-remover" class="discreto">Remover logo</button></div>
  </div>
+ <section id="kit-config" class="kit-config" hidden>
+  <h2>Kit do cliente</h2>
+  <p class="dica-copiar">Estes dados valem para todas as rodadas deste kit. Campo em branco usa o padrão da Metta.</p>
+  <div class="campo"><label for="kit-cliente">Nome do cliente</label><input id="kit-cliente" maxlength="80" placeholder="ex.: Rede Sipolatti"></div>
+  <div class="campo"><label for="kit-sobretitulo">Frase acima do título</label><input id="kit-sobretitulo" maxlength="80" placeholder="ex.: QUIZ DE SERVIÇOS"></div>
+  <div class="campo"><label for="kit-cargos">Cargos (separados por vírgula)</label><input id="kit-cargos" placeholder="ex.: Gerente, Vendedor, Outro"></div>
+  <div class="campo"><label for="kit-rotulo-loja">Nome do campo de loja</label><input id="kit-rotulo-loja" maxlength="30" placeholder="Loja"></div>
+  <div class="campo"><label for="kit-placar">Placar do telão</label><select id="kit-placar"><option value="">Padrão</option><option value="sim">Completo (5 à esquerda, resto à direita)</option><option value="nao">Só o pódio</option></select></div>
+  <div class="campo campo-largo"><label for="kit-lojas">Lojas (uma por linha: código - nome). Em branco = o jogo não pergunta a loja</label><textarea id="kit-lojas" rows="6" placeholder="01 - Loja Centro&#10;02 - Loja Norte"></textarea></div>
+  <div class="barra"><button type="button" id="kit-salvar" class="principal">Salvar kit</button><button type="button" id="kit-apagar" class="discreto">Apagar kit</button></div>
+  <div id="kit-links"></div>
+ </section>
  <p id="bloco-info" class="bloco-info"></p>
  <h2 id="titulo-lote">Cadastrar perguntas (em lote)</h2>
  <datalist id="blocos-existentes"></datalist>

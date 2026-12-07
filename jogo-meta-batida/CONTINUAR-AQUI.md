@@ -144,3 +144,17 @@ Storage (`logos/<tenant>/sipolatti-branca.png`) e em `tenant.logo_url`. Só há 
 ("Rede Sipolatti"): importar a lista real das lojas quando disponível. Valores e vigências das
 perguntas são os dos materiais de dez/2026 (campanhas e preços mudam).
 
+
+## 11. Kits de cliente no Foco (2026-12-07)
+
+Em vez de um "cliente" (slug + senhas) por empresa, o admin do **Foco** (`admin.html?c=foco`) guarda
+cada cliente como um **kit** = bloco de perguntas + dados do cliente. Um login só, o mesmo HTML.
+- `bloco_config` ganhou `cliente`, `sobretitulo`, `cargos`, `rotulo_loja`, `placar_completo`; `loja`
+  ganhou `bloco` ('' = lista do tenant) e a PK virou `(tenant_id, bloco, filial)`.
+- O servidor (`kitDe`, `configDoTenant`, `lojasDoKit`) faz o kit passar na frente do tenant; dado vazio
+  no kit cai no padrão (por isso Sipolatti/Vilarejo/Foco antigo não mudam).
+- Admin → aba Perguntas → escolher o bloco → painel "Kit do cliente" (cliente, frase, cargos, rótulo da
+  loja, placar, lojas coladas "código - nome") + link do gerente do kit.
+- Link do gerente do kit: `gerente.html?c=foco&k=<kit>` (senha de gerente do Foco); a rodada nasce com o
+  bloco do kit. Rodadas aparecem agrupadas por cliente. `bloco-apagar` só vale sem rodadas.
+- Cargos/lojas/logo do kit valem ao vivo para todas as rodadas dele. Nome de "Outro": máx. 20 e sem `= + - @`.

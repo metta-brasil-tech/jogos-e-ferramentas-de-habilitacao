@@ -61,6 +61,42 @@ const PAUSA_MAX_MS = 30000;
 const creditoDePausa = (j: any, pedido: unknown, decorridoMs: number) =>
   Math.max(0, Math.min(Number(pedido) || 0, PAUSA_MAX_MS - (Number(j.pausa_ms) || 0), Math.max(0, decorridoMs)));
 
+// ---- Kit de cliente: o bloco de perguntas carrega os dados do cliente e passa na frente dos do
+// tenant; campo vazio no kit cai no padrão do tenant (assim os clientes antigos não mudam). ----
+async function kitDe(tenantId: string, bloco: string | null | undefined) {
+  if (!bloco) return null;
+  const { data } = await db.from("bloco_config").select("*").eq("tenant_id", tenantId).eq("nome", bloco).maybeSingle();
+  return data ?? null;
+}
+function configDoTenant(tenant: any, kit: any) {
+  return {
+    nome: kit?.cliente || tenant.nome, cor: tenant.cor_primaria, logo: kit?.logo_url || tenant.logo_url,
+    sobretitulo: kit?.sobretitulo || tenant.sobretitulo, cargoFixo: tenant.cargo_fixo,
+    rotuloLoja: kit?.rotulo_loja || tenant.rotulo_loja,
+    cargos: Array.isArray(kit?.cargos) && kit.cargos.length ? kit.cargos : tenant.cargos,
+    placarCompleto: kit?.placar_completo ?? tenant.placar_completo,
+  };
+}
+// Lojas do kit; sem lojas próprias, vale a lista do tenant (bloco '').
+async function lojasDoKit(tenantId: string, bloco: string | null | undefined) {
+  const { data } = await db.from("loja").select("filial,nome,rotulo,bloco").eq("tenant_id", tenantId);
+  const todas = data ?? [];
+  const doKit = bloco ? todas.filter((l: any) => l.bloco === bloco) : [];
+  return doKit.length ? doKit : todas.filter((l: any) => l.bloco === "");
+}
+// Texto colado → lojas. Uma por linha: "código - nome" (separador ; | tab ou " - ") ou só o nome.
+function lojasDoTexto(texto: string) {
+  const vistos = new Set<string>(), lojas: { filial: string; nome: string | null; rotulo: string }[] = [];
+  for (const linha of texto.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const m = linha.match(/^(.+?)\s*(?:[;\t|]|\s[-–]\s)\s*(.+)$/);
+    const filial = (m ? m[1] : linha).trim().slice(0, 40), nome = m ? m[2].trim().slice(0, 120) : null;
+    if (!filial || vistos.has(filial)) continue;
+    vistos.add(filial);
+    lojas.push({ filial, nome, rotulo: nome ? `${filial} · ${nome}` : filial });
+  }
+  return lojas.slice(0, 500);
+}
+
 async function montarRanking(rodadaId: string) {
   const { data: rodada } = await db.from("rodada").select("*").eq("id", rodadaId).single();
   const { data: jogadores } = await db.from("jogador")
@@ -333,7 +369,10 @@ Deno.serve(async (req) => {
       const tenant = await tenantPorSlug(url.searchParams.get("c"));
       if (!tenant) return erro("Cliente não encontrado.", 404);
       const rodada = await rodadaAtiva(tenant.id, url.searchParams.get("r"));
-      const { data: lojas } = await db.from("loja").select("filial,rotulo").eq("tenant_id", tenant.id);
+      // Kit: com ?r= vale o bloco da rodada; sem ele, ?k= (link do gerente de um kit) ou o da rodada ativa.
+      const blocoNome = url.searchParams.get("r") ? (rodada?.bloco ?? null) : (url.searchParams.get("k") || rodada?.bloco || null);
+      const kit = await kitDe(tenant.id, blocoNome);
+      const lojas = (await lojasDoKit(tenant.id, blocoNome)).map((l: any) => ({ filial: l.filial, rotulo: l.rotulo }));
       const nomes: Record<string, string[]> = {};
       if (rodada) {
         const { data: esp } = await db.from("esperado").select("nome,cargo").eq("rodada_id", rodada.id);
@@ -342,17 +381,16 @@ Deno.serve(async (req) => {
       return json({
         liberado: !!rodada && rodada.status === "aberta",
         mensagem: rodada ? null : (tenant.mensagem_home ?? "Aguarde o instrutor abrir o jogo"),
-        rodada: rodada ? await (async () => { const [pr, { data: bc }] = await Promise.all([perguntasDaRodada(rodada.id),
-          rodada.bloco ? db.from("bloco_config").select("logo_url").eq("tenant_id", tenant.id).eq("nome", rodada.bloco).maybeSingle() : Promise.resolve({ data: null })]); return {
+        rodada: rodada ? await (async () => { const pr = await perguntasDaRodada(rodada.id); const bc = rodada.bloco ? await kitDe(tenant.id, rodada.bloco) : null; return {
           logo: (bc as any)?.logo_url ?? null,
           id: rodada.id, nome: rodada.nome, segundos: segundosDaRodada(pr, rodada), tempoUnico: tempoUnicoDa(pr, rodada),
           perguntas: pr.length || null,
           travada: rodada.travada, podio: rodada.podio,
           publico: rodada.publico, loja: rodada.loja, responsavel: rodada.responsavel,
         }; })() : null,
-        lojas: lojas ?? [],
+        lojas,
         nomes,
-        tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja, cargos: tenant.cargos, placarCompleto: tenant.placar_completo },
+        tenant: configDoTenant(tenant, kit),
       });
     }
 
@@ -366,7 +404,9 @@ Deno.serve(async (req) => {
       if (!nome) return erro("Informe seu nome.");
       const cargo = String(body.cargo ?? "").trim() || "Vendedor";
       // Cargos permitidos do cliente (se definidos).
-      if (Array.isArray(tenant.cargos) && tenant.cargos.length && !tenant.cargos.includes(cargo)) return erro("Cargo inválido.");
+      const kitEntrada = await kitDe(tenant.id, rodada.bloco);
+      const cargosOk = configDoTenant(tenant, kitEntrada).cargos;
+      if (Array.isArray(cargosOk) && cargosOk.length && !cargosOk.includes(cargo)) return erro("Cargo inválido.");
       // Nome: sem caracteres de controle; "Outro" tem no máximo 20 caracteres; nunca começa com
       // = + - @ (evita fórmula/comando ao abrir o resultado numa planilha).
       if (/[\u0000-\u001f\u007f]/.test(nome)) return erro("O nome tem caracteres inválidos.");
@@ -375,8 +415,8 @@ Deno.serve(async (req) => {
       // "Outro" não escolhe loja; os demais escolhem uma das lojas do cliente.
       let loja = cargo === "Outro" ? null : (body.loja || null);
       if (cargo !== "Outro" && cargo !== "Regional") {
-        const { data: lj } = await db.from("loja").select("filial").eq("tenant_id", tenant.id);
-        if ((lj ?? []).length) {
+        const lj = await lojasDoKit(tenant.id, rodada.bloco);
+        if (lj.length) {
           if (!loja) return erro("Escolha a sua loja.");
           if (!(lj ?? []).some((l: any) => l.filial === loja)) return erro("Loja inválida.");
         }
@@ -520,8 +560,11 @@ Deno.serve(async (req) => {
         if (!responsavel) return erro("Informe seu nome.");
         const loja = papel === "Gerente" ? (body.loja || null) : null;
         const publico = papel === "Regional" ? (PUBLICO_POR_OPCAO[body.publico] ?? null) : null;
+        // Link de gerente de um kit: a rodada nasce com as perguntas daquele cliente.
+        const kitNome = String(body.kit ?? "").trim();
+        if (kitNome && !(await kitDe(tenant.id, kitNome))) return erro("Kit não encontrado.", 404);
         const { data: nova, error } = await db.from("rodada").insert({
-          tenant_id: tenant.id,
+          tenant_id: tenant.id, bloco: kitNome || null,
           nome: String(body.nomeRodada ?? "").trim().slice(0, 80) || (papel === "Regional" ? "Rodada regional de " : "Rodada de ") + responsavel,
           status: "aberta", segundos: 30, podio: loja ? "loja" : "geral",
           responsavel, travada: true, grupo: true, loja, publico,
@@ -561,7 +604,10 @@ Deno.serve(async (req) => {
           .eq("tenant_id", tenant.id).order("criado_em", { ascending: false });
         const { data: perguntas } = await db.from("pergunta").select("*")
           .eq("tenant_id", tenant.id).order("criado_em", { ascending: false });
-        const { data: lojas } = await db.from("loja").select("filial,nome,rotulo").eq("tenant_id", tenant.id);
+        const { data: todasLojas } = await db.from("loja").select("filial,nome,rotulo,bloco").eq("tenant_id", tenant.id);
+        const lojas = (todasLojas ?? []).filter((l: any) => l.bloco === "");
+        const lojasKit: Record<string, any[]> = {};
+        for (const l of (todasLojas ?? []).filter((l: any) => l.bloco !== "")) (lojasKit[l.bloco] ??= []).push({ filial: l.filial, nome: l.nome, rotulo: l.rotulo });
         const rodadaIds = (rodadas ?? []).map((r: any) => r.id);
         const esperadosPorRodada = new Map<string, number>();
         if (rodadaIds.length) {
@@ -569,9 +615,13 @@ Deno.serve(async (req) => {
           for (const e of esperados ?? []) esperadosPorRodada.set(e.rodada_id, (esperadosPorRodada.get(e.rodada_id) ?? 0) + 1);
         }
         const ps = perguntas ?? [];
-        const { data: blocosCfg } = await db.from("bloco_config").select("nome,logo_url").eq("tenant_id", tenant.id);
+        const { data: blocosCfg } = await db.from("bloco_config").select("*").eq("tenant_id", tenant.id);
         const blocosLogo: Record<string, string | null> = {};
-        for (const b of blocosCfg ?? []) blocosLogo[b.nome] = b.logo_url;
+        const kits: Record<string, any> = {};
+        for (const b of blocosCfg ?? []) {
+          blocosLogo[b.nome] = b.logo_url;
+          kits[b.nome] = { cliente: b.cliente, sobretitulo: b.sobretitulo, cargos: b.cargos, rotuloLoja: b.rotulo_loja, placarCompleto: b.placar_completo };
+        }
         const blocos = [...new Set([...ps.filter((p: any) => !p.excluida_em && p.bloco).map((p: any) => p.bloco), ...Object.keys(blocosLogo)])];
         return json({
           rodadas: (rodadas ?? []).map((r: any) => ({
@@ -585,7 +635,7 @@ Deno.serve(async (req) => {
             .map((p: any) => ({ id: p.id, texto: p.texto, tipo: p.tipo, tema: p.tema, opcoes: p.opcoes, correta: p.correta, segundos: p.segundos, imagem: p.imagem, bloco: p.bloco, base: p.base })),
           perguntasExcluidas: ps.filter((p: any) => p.excluida_em)
             .map((p: any) => ({ id: p.id, texto: p.texto, bloco: p.bloco, excluidaEm: p.excluida_em })),
-          blocos, blocosLogo, lojas: lojas ?? [],
+          blocos, blocosLogo, kits, lojasKit, lojas,
           tenant: { nome: tenant.nome, cor: tenant.cor_primaria, logo: tenant.logo_url, sobretitulo: tenant.sobretitulo, cargoFixo: tenant.cargo_fixo, rotuloLoja: tenant.rotulo_loja, cargos: tenant.cargos, placarCompleto: tenant.placar_completo },
         });
       }
@@ -595,8 +645,23 @@ Deno.serve(async (req) => {
       if (acao === "bloco-salvar") {
         const nome = String(body.bloco ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
         if (!nome) return erro("Dê um nome ao bloco.");
-        const { data: atual } = await db.from("bloco_config").select("logo_url").eq("tenant_id", tenant.id).eq("nome", nome).maybeSingle();
+        const { data: atual } = await db.from("bloco_config").select("*").eq("tenant_id", tenant.id).eq("nome", nome).maybeSingle();
         let logoUrl: string | null = (atual as any)?.logo_url ?? null;
+        // Dados do kit (só muda o que veio no pedido; vazio = volta ao padrão do cliente).
+        const texto = (v: unknown, max: number) => String(v ?? "").trim().replace(/\s+/g, " ").slice(0, max) || null;
+        const kitNovo: Record<string, unknown> = {};
+        if (body.cliente !== undefined) kitNovo.cliente = texto(body.cliente, 80);
+        if (body.sobretitulo !== undefined) kitNovo.sobretitulo = texto(body.sobretitulo, 80);
+        if (body.rotuloLoja !== undefined) kitNovo.rotulo_loja = texto(body.rotuloLoja, 30);
+        if (body.placarCompleto !== undefined) kitNovo.placar_completo = body.placarCompleto === null ? null : Boolean(body.placarCompleto);
+        if (body.cargos !== undefined) {
+          const lista = (Array.isArray(body.cargos) ? body.cargos : String(body.cargos).split(/[,;\n]/))
+            .map((c: unknown) => String(c).trim().replace(/\s+/g, " ")).filter(Boolean);
+          if (lista.some((c: string) => c.length > 20)) return erro("Cada cargo tem no máximo 20 caracteres.");
+          kitNovo.cargos = lista.length ? [...new Set(lista)].slice(0, 10) : null;
+        }
+        let lojasNovas: ReturnType<typeof lojasDoTexto> | null = null;
+        if (body.lojasTexto !== undefined) lojasNovas = lojasDoTexto(String(body.lojasTexto));
         if (body.removerLogo) logoUrl = null;
         if (body.imagemBase64) {
           const tipo = String(body.tipo ?? "image/png");
@@ -610,9 +675,27 @@ Deno.serve(async (req) => {
           if (errUp) return erro("Não foi possível enviar a logo: " + errUp.message, 500);
           logoUrl = `${URL_SB}/storage/v1/object/public/logos/${caminho}`;
         }
-        const { error: errBloco } = await db.from("bloco_config").upsert({ tenant_id: tenant.id, nome, logo_url: logoUrl }, { onConflict: "tenant_id,nome" });
+        const { error: errBloco } = await db.from("bloco_config").upsert({ tenant_id: tenant.id, nome, logo_url: logoUrl, ...kitNovo }, { onConflict: "tenant_id,nome" });
         if (errBloco) return erro("Não foi possível salvar o bloco: " + errBloco.message, 500);
+        if (lojasNovas) {
+          await db.from("loja").delete().eq("tenant_id", tenant.id).eq("bloco", nome);
+          if (lojasNovas.length) {
+            const { error: errLojas } = await db.from("loja").insert(lojasNovas.map((l) => ({ tenant_id: tenant.id, bloco: nome, ...l })));
+            if (errLojas) return erro("Não foi possível salvar as lojas: " + errLojas.message, 500);
+          }
+        }
         return json({ bloco: nome, logo: logoUrl });
+      }
+      // Apagar um kit só é permitido sem rodada: o resultado de quem já jogou nunca se perde.
+      if (acao === "bloco-apagar") {
+        const nome = String(body.bloco ?? "").trim();
+        if (!nome) return erro("Informe o kit.");
+        const { count } = await db.from("rodada").select("id", { count: "exact", head: true }).eq("tenant_id", tenant.id).eq("bloco", nome);
+        if (count) return erro(`Este kit tem ${count} rodada(s) e não pode ser apagado.`, 409);
+        await db.from("loja").delete().eq("tenant_id", tenant.id).eq("bloco", nome);
+        await db.from("bloco_config").delete().eq("tenant_id", tenant.id).eq("nome", nome);
+        await db.from("pergunta").update({ excluida_em: new Date().toISOString() }).eq("tenant_id", tenant.id).eq("bloco", nome).is("excluida_em", null);
+        return json({ ok: true });
       }
       if (acao === "perguntas-criar") {
         const lista = Array.isArray(body.perguntas) ? body.perguntas : [];
@@ -703,12 +786,12 @@ Deno.serve(async (req) => {
         const rotulo = String(body.rotulo ?? "").trim();
         if (!filial || !rotulo) return erro("Informe filial e rótulo da loja.");
         const { error } = await db.from("loja")
-          .upsert({ tenant_id: tenant.id, filial, nome: body.nome || null, rotulo }, { onConflict: "tenant_id,filial" });
+          .upsert({ tenant_id: tenant.id, bloco: "", filial, nome: body.nome || null, rotulo }, { onConflict: "tenant_id,bloco,filial" });
         if (error) return erro("Não foi possível salvar a loja: " + error.message, 500);
         return json({ ok: true });
       }
       if (acao === "loja-remover") {
-        await db.from("loja").delete().eq("tenant_id", tenant.id).eq("filial", String(body.filial ?? ""));
+        await db.from("loja").delete().eq("tenant_id", tenant.id).eq("bloco", "").eq("filial", String(body.filial ?? ""));
         return json({ ok: true });
       }
 

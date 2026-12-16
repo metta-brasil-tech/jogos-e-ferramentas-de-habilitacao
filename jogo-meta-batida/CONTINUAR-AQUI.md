@@ -158,3 +158,16 @@ cada cliente como um **kit** = bloco de perguntas + dados do cliente. Um login s
 - Link do gerente do kit: `gerente.html?c=foco&k=<kit>` (senha de gerente do Foco); a rodada nasce com o
   bloco do kit. Rodadas aparecem agrupadas por cliente. `bloco-apagar` só vale sem rodadas.
 - Cargos/lojas/logo do kit valem ao vivo para todas as rodadas dele. Nome de "Outro": máx. 20 e sem `= + - @`.
+
+## 12. Segurança: senhas expostas a visitante (achado em 2026-12-16)
+
+- **Problema (confirmado de fora em 16/12):** a tabela `config_global` (hash da senha master) nasceu sem
+  RLS, e as 6 funções de senha (`verificar_*` / `definir_senha_*`) ficaram executáveis por visitante.
+  Com a chave pública do site, qualquer um lia o hash e podia trocar a senha master e as de admin/gerente.
+- **Correção:** `supabase/migrations/20261216200000_trancar_senhas.sql` tranca a tabela e deixa as funções
+  só para a chave de serviço (a Edge Function `api` já usa só ela; o jogo não muda). Também faz função nova
+  do `public` não nascer executável por visitante. Testada num Postgres local (antes/depois).
+- **Estado:** escrita, **ainda não aplicada no banco** e não commitada. Aplicar com o token da Metta (seção 4):
+  `db push --remote --yes`, depois conferir de fora que `GET /rest/v1/config_global` e
+  `POST /rest/v1/rpc/verificar_senha_master` respondem 401/404 para a chave pública.
+- O protótipo pessoal do Pedro (`PedroNavar/jogo-meta-batida`) nasceu das mesmas migrations: tem a mesma falha.
